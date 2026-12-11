@@ -23,7 +23,7 @@ test("marketplace checks reject the previously used variable-valued models metad
 
 test("release checks reject version mismatches and translated category drift", () => {
   assert.throws(() => checkReleaseFiles({ ...meta, version: "99.0.0" }, files), /metadata/);
-  const changed = { ...files, "CHANGELOG.zh-CN.md": files["CHANGELOG.zh-CN.md"].replace("### Fixed", "### Changed") };
+  const changed = { ...files, "CHANGELOG.zh-CN.md": files["CHANGELOG.zh-CN.md"].replace(/^### \w+/m, "### Added") };
   assert.throws(() => checkReleaseFiles(meta, changed), /translated categories/);
   assert.throws(() => validateRelease(undefined, "v99.0.0"), /tag must equal/);
 });
@@ -32,6 +32,6 @@ test("release Markdown checks reject hidden HTML, images, unsafe links and neste
   for (const suffix of ["\n<!-- hidden -->", "\n![image](x.png)", "\n[x](javascript:alert)"]) {
     assert.throws(() => checkReleaseFiles(meta, { ...files, "README.md": files["README.md"] + suffix }), /HTML|images|link scheme/);
   }
-  const nested = files["CHANGELOG.md"].replace("- Connect independent", "- Parent\n  - Connect independent");
+  const nested = files["CHANGELOG.md"].replace(/^- /m, "- Parent\n  - ");
   assert.throws(() => checkReleaseFiles(meta, { ...files, "CHANGELOG.md": nested }), /inline paragraph/);
 });

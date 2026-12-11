@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Based on the earlier MIT-licensed MMSP integration; see NOTICE and compat/LICENSE.
-// Standalone New API provider plugin. New API Plugin API v1; see docs/verification.md for tested host versions.
+// Based on the earlier MIT-licensed MMSP integration; see NOTICE.
+// Standalone New API provider plugin. New API Plugin API v1.
 // No network calls, imports, credentials, or conversation caches in module scope.
 
 // rc.51's provider picker dereferences models.length; its registry clones an
@@ -11,7 +11,7 @@ export const meta = {
   apiVersion: 1,
   key: "shikelea_mmsp",
   name: { en: "MMSP", zh: "MMSP 通用协议" },
-  version: "1.0.0",
+  version: "1.0.1",
   author: { name: "shikelea", url: "https://github.com/shikelea" },
   website: "https://github.com/shikelea/mmsp-new2api",
   description: {

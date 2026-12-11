@@ -329,7 +329,7 @@ test("keep-alives do not create assistant output", () => {
 });
 
 test("portable fixture expectations also pass in Node", () => {
-  const fixtures = JSON.parse(readFileSync(new URL("../fixture.json", import.meta.url), "utf8"));
+  const fixtures = JSON.parse(readFileSync(new URL("./fixture.json", import.meta.url), "utf8"));
   for (const entry of fixtures.cases) {
     if (entry.expectedError) assert.throws(() => plugin[entry.hook](...entry.args), new RegExp(entry.expectedError));
     else assert.deepEqual(plugin[entry.hook](...entry.args), entry.expected, entry.name);

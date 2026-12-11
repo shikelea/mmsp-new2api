@@ -1,12 +1,9 @@
-# Contributing
+# Development
 
-This repository publishes the generic MMSP provider plugin `shikelea_mmsp`.
-Keep provider addresses, credentials, model IDs and prices configurable by
-gateway administrators. Submit changes through an issue or pull request with
-a concrete MMSP request/response example stripped of credentials.
+The runtime is the root `plugin.js`; it has no external dependencies. Keep MMSP
+upstream addresses, keys, model IDs and prices configurable per channel.
 
-Read [development](docs/development.md) and the current official Plugin API
-before editing hooks. Run:
+Use Node.js 22 or newer for development:
 
 ```bash
 npm ci
@@ -15,19 +12,17 @@ npm run test:host -- --binary /path/to/new-api
 npm run pack:release
 ```
 
-The Node suite checks conversions and the community release-file contract.
-The host suite uses the real New API executable to compile and replay
-`fixture.json`; fixtures send no upstream requests. A change to signed history,
-usage or an upstream field needs a regression that checks its intended behavior.
+Download the host from [official releases](https://github.com/QuantumNous/new-api/releases).
+`tests/fixture.json` runs locally without upstream credentials. CI checks
+rc.51 and rc.52. Host tests do not establish live gateway or upstream behavior.
+The installation archive excludes all development tools and tests.
 
-Use [the official skill](https://github.com/QuantumNous/skills/tree/main/skills/newapi-plugin-dev)
-when available. The sources of truth are linked from the development guide.
-Do not copy a task-driver pattern into this provider-only plugin: no task
-polling, task usage schema or `parseTaskResult` is required.
+Before changing hooks, read the [API specification](https://github.com/QuantumNous/new-api/blob/main/pluginkit/v1.md),
+[types](https://github.com/QuantumNous/new-api/blob/main/pluginkit/v1.d.ts),
+[schema](https://github.com/QuantumNous/new-api/blob/main/pluginkit/v1.schema.json)
+and [MMSP documentation](https://mmsp.penguin.ooo/zh/docs/introduction/).
 
-Keep `meta` entirely literal. Never put test credentials or machine-specific
-paths into source, docs, fixtures or logs. Keep published versions immutable;
-follow [releasing](docs/releasing.md) for a new version.
-
-Maintainers and coding agents must obtain the repository owner's approval
-before committing, tagging or pushing during assisted release work.
+For a release, match the manifest, package, lockfile and both changelogs, then
+tag `v<version>`. Submit `shikelea/mmsp-new2api` to the community marketplace.
+Obtain the owner's approval before committing, tagging or pushing; never move
+a published tag. Preserve the AGPL license and the attribution in `NOTICE`.

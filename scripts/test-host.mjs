@@ -9,7 +9,7 @@ if (!binary) {
   console.error("Supply --binary /path/to/new-api or NEW_API_BIN. Download an official release or use the documented Docker command.");
   process.exitCode = 1;
 } else {
-  for (const args of [["plugin", "lint", "plugin.js"], ["plugin", "test", "plugin.js", "--fixture", "fixture.json"]]) {
+  for (const args of [["plugin", "lint", "plugin.js"], ["plugin", "test", "plugin.js", "--fixture", "tests/fixture.json"]]) {
     const result = spawnSync(path.resolve(binary), args, { cwd: root, stdio: "inherit", shell: false });
     if (result.error) throw result.error;
     if (result.status !== 0) { process.exitCode = result.status || 1; break; }
