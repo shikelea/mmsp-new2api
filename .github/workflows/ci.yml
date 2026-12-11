@@ -1,0 +1,62 @@
+name: Validate plugin
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run check
+      - name: Check release tag
+        if: startsWith(github.ref, 'refs/tags/')
+        run: npm run check:release -- --tag "$RELEASE_TAG"
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+      - run: npm run pack:release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plugin-source
+          path: dist/
+
+  host:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: v1.0.0-rc.51
+            sha256: ad86aa5cd09176f141d1a9f8f32b5c566d3aea5817185ba9ae8c877185589060
+          - version: v1.0.0-rc.52
+            sha256: 9971be7b60c1bdbc829106be0a33a1da2096b8bceb21489841c4fc8b07724559
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Download and verify official host
+        shell: pwsh
+        env:
+          HOST_VERSION: ${{ matrix.version }}
+          HOST_SHA256: ${{ matrix.sha256 }}
+        run: |
+          New-Item -ItemType Directory -Path .tools -Force | Out-Null
+          $mmspHostFile = Join-Path (Get-Location) '.tools/new-api.exe'
+          $mmspHostUrl = "https://github.com/QuantumNous/new-api/releases/download/$env:HOST_VERSION/new-api-$env:HOST_VERSION.exe"
+          Invoke-WebRequest -Uri $mmspHostUrl -OutFile $mmspHostFile
+          $mmspDigest = (Get-FileHash -LiteralPath $mmspHostFile -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($mmspDigest -ne $env:HOST_SHA256) { throw 'Official host checksum mismatch' }
+      - run: node scripts/test-host.mjs --binary .tools/new-api.exe

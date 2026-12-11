@@ -1,0 +1,1831 @@
+{
+  "unixNow": 1796947200,
+  "cases": [
+    {
+      "name": "MMSP model discovery to OpenAI model list",
+      "hook": "convertResponse",
+      "args": [
+        {
+          "path": "/v1/models",
+          "baseUrl": "https://mmsp.example.com/v1",
+          "config": {}
+        },
+        {
+          "status": 200,
+          "headers": {},
+          "body": "{\"data\":[{\"id\":\"claude-example\"},{\"id\":\"gpt-example\"},{\"id\":\"claude-example\"}]}"
+        }
+      ],
+      "expected": {
+        "body": {
+          "object": "list",
+          "data": [
+            {
+              "id": "claude-example",
+              "object": "model",
+              "created": 0,
+              "owned_by": "mmsp"
+            },
+            {
+              "id": "gpt-example",
+              "object": "model",
+              "created": 0,
+              "owned_by": "mmsp"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Upstream authentication errors retain status and message",
+      "hook": "convertResponse",
+      "args": [
+        {
+          "path": "/v1/models",
+          "config": {}
+        },
+        {
+          "status": 401,
+          "headers": {},
+          "body": "{\"error\":{\"type\":\"AuthenticationError\",\"message\":\"Invalid API key\"}}"
+        }
+      ],
+      "expected": {
+        "error": {
+          "status": 401,
+          "message": "Invalid API key",
+          "type": "AuthenticationError",
+          "code": "mmsp_upstream_error"
+        }
+      }
+    },
+    {
+      "name": "Missing stream state is an actionable error",
+      "hook": "convertStreamEvent",
+      "args": [
+        {
+          "path": "/v1/chat/completions",
+          "state": null
+        },
+        {
+          "done": true
+        }
+      ],
+      "expected": {
+        "error": {
+          "status": 502,
+          "message": "Missing MMSP request state",
+          "code": "mmsp_missing_state"
+        }
+      }
+    },
+    {
+      "name": "EOF before stop is rejected",
+      "hook": "convertStreamEvent",
+      "args": [
+        {
+          "state": {
+            "finished": false
+          }
+        },
+        {
+          "done": true
+        }
+      ],
+      "expected": {
+        "error": {
+          "status": 502,
+          "message": "MMSP stream ended without a stop event",
+          "code": "mmsp_incomplete_stream"
+        }
+      }
+    },
+    {
+      "name": "Completed state tolerates the upstream DONE terminator",
+      "hook": "convertStreamEvent",
+      "args": [
+        {
+          "state": {
+            "finished": true
+          }
+        },
+        {
+          "data": "[DONE]"
+        }
+      ],
+      "expected": {
+        "state": {
+          "finished": true
+        }
+      }
+    },
+    {
+      "name": "A non-streaming final body includes cached input and reasoning output",
+      "hook": "convertStreamEvent",
+      "args": [
+        {
+          "state": {
+            "protocol": "chat",
+            "streaming": false,
+            "model": "test-model",
+            "id": "chatcmpl-fixture",
+            "created": 1796947200,
+            "started": true,
+            "finished": false,
+            "sequence": 0,
+            "active": null,
+            "items": [
+              {
+                "type": "text.done",
+                "text": "你好"
+              }
+            ],
+            "output": [],
+            "toolCount": 0
+          }
+        },
+        {
+          "data": "{\"role\":\"assistant\",\"event_type\":\"stop\",\"content_items\":[],\"usage_metadata\":{\"prompt_tokens\":412,\"cached_tokens\":120,\"thoughts_tokens\":31,\"response_tokens\":27},\"finish_reason\":\"stop\"}"
+        }
+      ],
+      "expected": {
+        "body": {
+          "id": "chatcmpl-fixture",
+          "object": "chat.completion",
+          "created": 1796947200,
+          "model": "test-model",
+          "choices": [
+            {
+              "index": 0,
+              "message": {
+                "role": "assistant",
+                "content": "你好"
+              },
+              "finish_reason": "stop"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 532,
+            "completion_tokens": 58,
+            "total_tokens": 590,
+            "prompt_tokens_details": {
+              "cached_tokens": 120
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 31
+            }
+          }
+        },
+        "state": {
+          "protocol": "chat",
+          "streaming": false,
+          "model": "test-model",
+          "id": "chatcmpl-fixture",
+          "created": 1796947200,
+          "started": true,
+          "finished": true,
+          "sequence": 0,
+          "active": null,
+          "items": [
+            {
+              "type": "text.done",
+              "text": "你好"
+            }
+          ],
+          "output": [],
+          "toolCount": 0
+        }
+      }
+    },
+    {
+      "name": "Reject token cap overflow",
+      "hook": "convertRequest",
+      "args": [
+        {
+          "path": "/v1/chat/completions",
+          "config": {}
+        },
+        {
+          "model": "test-model",
+          "stream": false,
+          "body": {
+            "messages": [
+              {
+                "role": "user",
+                "content": "Hi"
+              }
+            ],
+            "max_tokens": 1073741824
+          }
+        }
+      ],
+      "expectedError": "max tokens is outside"
+    },
+    {
+      "name": "Reject stateful Responses IDs without client supplied history",
+      "hook": "convertRequest",
+      "args": [
+        {
+          "path": "/v1/responses",
+          "config": {}
+        },
+        {
+          "model": "test-model",
+          "stream": false,
+          "body": {
+            "input": "Continue",
+            "previous_response_id": "resp_unknown"
+          }
+        }
+      ],
+      "expectedError": "send the conversation in input"
+    },
+    {
+      "name": "Reject setup marker on /v1/chat/completions",
+      "hook": "convertRequest",
+      "args": [
+        {
+          "path": "/v1/chat/completions",
+          "config": {}
+        },
+        {
+          "model": "mmsp-fetch-models-first",
+          "stream": false,
+          "body": {
+            "messages": [
+              {
+                "role": "user",
+                "content": "Hello"
+              }
+            ]
+          }
+        }
+      ],
+      "expectedError": "真实模型 ID"
+    },
+    {
+      "name": "Reject setup marker on /v1/responses",
+      "hook": "convertRequest",
+      "args": [
+        {
+          "path": "/v1/responses",
+          "config": {}
+        },
+        {
+          "model": "mmsp-fetch-models-first",
+          "stream": false,
+          "body": {
+            "input": "Hello"
+          }
+        }
+      ],
+      "expectedError": "真实模型 ID"
+    },
+    {
+      "name": "Resolved upstream model wins over the public alias on /v1/chat/completions",
+      "hook": "convertRequest",
+      "args": [
+        {
+          "path": "/v1/chat/completions",
+          "baseUrl": "https://mmsp.example.com/api/v1",
+          "config": {}
+        },
+        {
+          "model": "vendor/mapped-real-model",
+          "stream": false,
+          "body": {
+            "model": "public-alias",
+            "messages": [
+              {
+                "role": "user",
+                "content": "Hi"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "body": {
+          "model": "vendor/mapped-real-model",
+          "messages": [
+            {
+              "role": "user",
+              "content_items": [
+                {
+                  "type": "text.done",
+                  "text": "Hi"
+                }
+              ]
+            }
+          ],
+          "config": {}
+        },
+        "stream": true,
+        "state": {
+          "protocol": "chat",
+          "streaming": false,
+          "model": "vendor/mapped-real-model",
+          "id": "",
+          "created": 0,
+          "started": false,
+          "finished": false,
+          "sequence": 0,
+          "active": null,
+          "items": [],
+          "output": [],
+          "toolCount": 0
+        }
+      }
+    },
+    {
+      "name": "Resolved upstream model wins over the public alias on /v1/responses",
+      "hook": "convertRequest",
+      "args": [
+        {
+          "path": "/v1/responses",
+          "baseUrl": "https://mmsp.example.com/api/v1",
+          "config": {}
+        },
+        {
+          "model": "vendor/mapped-real-model",
+          "stream": false,
+          "body": {
+            "model": "public-alias",
+            "input": "Hi"
+          }
+        }
+      ],
+      "expected": {
+        "body": {
+          "model": "vendor/mapped-real-model",
+          "messages": [
+            {
+              "role": "user",
+              "content_items": [
+                {
+                  "type": "text.done",
+                  "text": "Hi"
+                }
+              ]
+            }
+          ],
+          "config": {}
+        },
+        "stream": true,
+        "state": {
+          "protocol": "responses",
+          "streaming": false,
+          "model": "vendor/mapped-real-model",
+          "id": "",
+          "created": 0,
+          "started": false,
+          "finished": false,
+          "sequence": 0,
+          "active": null,
+          "items": [],
+          "output": [],
+          "toolCount": 0
+        }
+      }
+    },
+    {
+      "name": "Documented MMSP finish reason stop",
+      "hook": "convertStreamEvent",
+      "args": [
+        {
+          "path": "/v1/chat/completions",
+          "state": {
+            "protocol": "chat",
+            "streaming": false,
+            "model": "test-model",
+            "id": "chatcmpl-fixture",
+            "created": 1796947200,
+            "started": true,
+            "finished": false,
+            "sequence": 0,
+            "active": null,
+            "items": [
+              {
+                "type": "text.done",
+                "text": "Hello"
+              }
+            ],
+            "output": [],
+            "toolCount": 0
+          }
+        },
+        {
+          "data": "{\"role\":\"assistant\",\"event_type\":\"stop\",\"content_items\":[],\"usage_metadata\":{\"prompt_tokens\":412,\"cached_tokens\":120,\"thoughts_tokens\":31,\"response_tokens\":27},\"finish_reason\":\"stop\"}"
+        }
+      ],
+      "expected": {
+        "body": {
+          "id": "chatcmpl-fixture",
+          "object": "chat.completion",
+          "created": 1796947200,
+          "model": "test-model",
+          "choices": [
+            {
+              "index": 0,
+              "message": {
+                "role": "assistant",
+                "content": "Hello"
+              },
+              "finish_reason": "stop"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 532,
+            "completion_tokens": 58,
+            "total_tokens": 590,
+            "prompt_tokens_details": {
+              "cached_tokens": 120
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 31
+            }
+          }
+        },
+        "state": {
+          "protocol": "chat",
+          "streaming": false,
+          "model": "test-model",
+          "id": "chatcmpl-fixture",
+          "created": 1796947200,
+          "started": true,
+          "finished": true,
+          "sequence": 0,
+          "active": null,
+          "items": [
+            {
+              "type": "text.done",
+              "text": "Hello"
+            }
+          ],
+          "output": [],
+          "toolCount": 0
+        }
+      }
+    },
+    {
+      "name": "Documented MMSP finish reason length",
+      "hook": "convertStreamEvent",
+      "args": [
+        {
+          "path": "/v1/chat/completions",
+          "state": {
+            "protocol": "chat",
+            "streaming": false,
+            "model": "test-model",
+            "id": "chatcmpl-fixture",
+            "created": 1796947200,
+            "started": true,
+            "finished": false,
+            "sequence": 0,
+            "active": null,
+            "items": [
+              {
+                "type": "text.done",
+                "text": "Hello"
+              }
+            ],
+            "output": [],
+            "toolCount": 0
+          }
+        },
+        {
+          "data": "{\"role\":\"assistant\",\"event_type\":\"stop\",\"content_items\":[],\"usage_metadata\":{\"prompt_tokens\":412,\"cached_tokens\":120,\"thoughts_tokens\":31,\"response_tokens\":27},\"finish_reason\":\"length\"}"
+        }
+      ],
+      "expected": {
+        "body": {
+          "id": "chatcmpl-fixture",
+          "object": "chat.completion",
+          "created": 1796947200,
+          "model": "test-model",
+          "choices": [
+            {
+              "index": 0,
+              "message": {
+                "role": "assistant",
+                "content": "Hello"
+              },
+              "finish_reason": "length"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 532,
+            "completion_tokens": 58,
+            "total_tokens": 590,
+            "prompt_tokens_details": {
+              "cached_tokens": 120
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 31
+            }
+          }
+        },
+        "state": {
+          "protocol": "chat",
+          "streaming": false,
+          "model": "test-model",
+          "id": "chatcmpl-fixture",
+          "created": 1796947200,
+          "started": true,
+          "finished": true,
+          "sequence": 0,
+          "active": null,
+          "items": [
+            {
+              "type": "text.done",
+              "text": "Hello"
+            }
+          ],
+          "output": [],
+          "toolCount": 0
+        }
+      }
+    },
+    {
+      "name": "Documented MMSP finish reason tool_call",
+      "hook": "convertStreamEvent",
+      "args": [
+        {
+          "path": "/v1/chat/completions",
+          "state": {
+            "protocol": "chat",
+            "streaming": false,
+            "model": "test-model",
+            "id": "chatcmpl-fixture",
+            "created": 1796947200,
+            "started": true,
+            "finished": false,
+            "sequence": 0,
+            "active": null,
+            "items": [
+              {
+                "type": "text.done",
+                "text": "Hello"
+              }
+            ],
+            "output": [],
+            "toolCount": 0
+          }
+        },
+        {
+          "data": "{\"role\":\"assistant\",\"event_type\":\"stop\",\"content_items\":[],\"usage_metadata\":{\"prompt_tokens\":412,\"cached_tokens\":120,\"thoughts_tokens\":31,\"response_tokens\":27},\"finish_reason\":\"tool_call\"}"
+        }
+      ],
+      "expected": {
+        "body": {
+          "id": "chatcmpl-fixture",
+          "object": "chat.completion",
+          "created": 1796947200,
+          "model": "test-model",
+          "choices": [
+            {
+              "index": 0,
+              "message": {
+                "role": "assistant",
+                "content": "Hello"
+              },
+              "finish_reason": "tool_calls"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 532,
+            "completion_tokens": 58,
+            "total_tokens": 590,
+            "prompt_tokens_details": {
+              "cached_tokens": 120
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 31
+            }
+          }
+        },
+        "state": {
+          "protocol": "chat",
+          "streaming": false,
+          "model": "test-model",
+          "id": "chatcmpl-fixture",
+          "created": 1796947200,
+          "started": true,
+          "finished": true,
+          "sequence": 0,
+          "active": null,
+          "items": [
+            {
+              "type": "text.done",
+              "text": "Hello"
+            }
+          ],
+          "output": [],
+          "toolCount": 0
+        }
+      }
+    },
+    {
+      "name": "Documented MMSP finish reason unknown",
+      "hook": "convertStreamEvent",
+      "args": [
+        {
+          "path": "/v1/chat/completions",
+          "state": {
+            "protocol": "chat",
+            "streaming": false,
+            "model": "test-model",
+            "id": "chatcmpl-fixture",
+            "created": 1796947200,
+            "started": true,
+            "finished": false,
+            "sequence": 0,
+            "active": null,
+            "items": [
+              {
+                "type": "text.done",
+                "text": "Hello"
+              }
+            ],
+            "output": [],
+            "toolCount": 0
+          }
+        },
+        {
+          "data": "{\"role\":\"assistant\",\"event_type\":\"stop\",\"content_items\":[],\"usage_metadata\":{\"prompt_tokens\":412,\"cached_tokens\":120,\"thoughts_tokens\":31,\"response_tokens\":27},\"finish_reason\":\"unknown\"}"
+        }
+      ],
+      "expected": {
+        "body": {
+          "id": "chatcmpl-fixture",
+          "object": "chat.completion",
+          "created": 1796947200,
+          "model": "test-model",
+          "choices": [
+            {
+              "index": 0,
+              "message": {
+                "role": "assistant",
+                "content": "Hello"
+              },
+              "finish_reason": "stop"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 532,
+            "completion_tokens": 58,
+            "total_tokens": 590,
+            "prompt_tokens_details": {
+              "cached_tokens": 120
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 31
+            }
+          }
+        },
+        "state": {
+          "protocol": "chat",
+          "streaming": false,
+          "model": "test-model",
+          "id": "chatcmpl-fixture",
+          "created": 1796947200,
+          "started": true,
+          "finished": true,
+          "sequence": 0,
+          "active": null,
+          "items": [
+            {
+              "type": "text.done",
+              "text": "Hello"
+            }
+          ],
+          "output": [],
+          "toolCount": 0
+        }
+      }
+    },
+    {
+      "name": "Documented zero token counts",
+      "hook": "convertStreamEvent",
+      "args": [
+        {
+          "path": "/v1/chat/completions",
+          "state": {
+            "protocol": "chat",
+            "streaming": false,
+            "model": "test-model",
+            "id": "chatcmpl-fixture",
+            "created": 1796947200,
+            "started": true,
+            "finished": false,
+            "sequence": 0,
+            "active": null,
+            "items": [
+              {
+                "type": "text.done",
+                "text": "Hello"
+              }
+            ],
+            "output": [],
+            "toolCount": 0
+          }
+        },
+        {
+          "data": "{\"role\":\"assistant\",\"event_type\":\"stop\",\"content_items\":[],\"usage_metadata\":{\"prompt_tokens\":0,\"cached_tokens\":0,\"thoughts_tokens\":0,\"response_tokens\":0},\"finish_reason\":\"stop\"}"
+        }
+      ],
+      "expected": {
+        "body": {
+          "id": "chatcmpl-fixture",
+          "object": "chat.completion",
+          "created": 1796947200,
+          "model": "test-model",
+          "choices": [
+            {
+              "index": 0,
+              "message": {
+                "role": "assistant",
+                "content": "Hello"
+              },
+              "finish_reason": "stop"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 0
+            }
+          }
+        },
+        "state": {
+          "protocol": "chat",
+          "streaming": false,
+          "model": "test-model",
+          "id": "chatcmpl-fixture",
+          "created": 1796947200,
+          "started": true,
+          "finished": true,
+          "sequence": 0,
+          "active": null,
+          "items": [
+            {
+              "type": "text.done",
+              "text": "Hello"
+            }
+          ],
+          "output": [],
+          "toolCount": 0
+        }
+      }
+    },
+    {
+      "name": "Documented null token counts",
+      "hook": "convertStreamEvent",
+      "args": [
+        {
+          "path": "/v1/chat/completions",
+          "state": {
+            "protocol": "chat",
+            "streaming": false,
+            "model": "test-model",
+            "id": "chatcmpl-fixture",
+            "created": 1796947200,
+            "started": true,
+            "finished": false,
+            "sequence": 0,
+            "active": null,
+            "items": [
+              {
+                "type": "text.done",
+                "text": "Hello"
+              }
+            ],
+            "output": [],
+            "toolCount": 0
+          }
+        },
+        {
+          "data": "{\"role\":\"assistant\",\"event_type\":\"stop\",\"content_items\":[],\"usage_metadata\":{\"prompt_tokens\":null,\"cached_tokens\":null,\"thoughts_tokens\":null,\"response_tokens\":null},\"finish_reason\":\"stop\"}"
+        }
+      ],
+      "expected": {
+        "body": {
+          "id": "chatcmpl-fixture",
+          "object": "chat.completion",
+          "created": 1796947200,
+          "model": "test-model",
+          "choices": [
+            {
+              "index": 0,
+              "message": {
+                "role": "assistant",
+                "content": "Hello"
+              },
+              "finish_reason": "stop"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 0
+            }
+          }
+        },
+        "state": {
+          "protocol": "chat",
+          "streaming": false,
+          "model": "test-model",
+          "id": "chatcmpl-fixture",
+          "created": 1796947200,
+          "started": true,
+          "finished": true,
+          "sequence": 0,
+          "active": null,
+          "items": [
+            {
+              "type": "text.done",
+              "text": "Hello"
+            }
+          ],
+          "output": [],
+          "toolCount": 0
+        }
+      }
+    },
+    {
+      "name": "Missing usage field prompt_tokens is invalid",
+      "hook": "convertStreamEvent",
+      "args": [
+        {
+          "state": {
+            "protocol": "chat",
+            "streaming": false,
+            "model": "test-model",
+            "id": "chatcmpl-fixture",
+            "created": 1796947200,
+            "started": true,
+            "finished": false,
+            "sequence": 0,
+            "active": null,
+            "items": [
+              {
+                "type": "text.done",
+                "text": "Hello"
+              }
+            ],
+            "output": [],
+            "toolCount": 0
+          }
+        },
+        {
+          "data": "{\"role\":\"assistant\",\"event_type\":\"stop\",\"content_items\":[],\"usage_metadata\":{\"cached_tokens\":120,\"thoughts_tokens\":31,\"response_tokens\":27},\"finish_reason\":\"stop\"}"
+        }
+      ],
+      "expected": {
+        "error": {
+          "status": 502,
+          "message": "MMSP: MMSP stop usage_metadata is missing prompt_tokens",
+          "code": "mmsp_conversion_error"
+        }
+      }
+    },
+    {
+      "name": "Missing usage field cached_tokens is invalid",
+      "hook": "convertStreamEvent",
+      "args": [
+        {
+          "state": {
+            "protocol": "chat",
+            "streaming": false,
+            "model": "test-model",
+            "id": "chatcmpl-fixture",
+            "created": 1796947200,
+            "started": true,
+            "finished": false,
+            "sequence": 0,
+            "active": null,
+            "items": [
+              {
+                "type": "text.done",
+                "text": "Hello"
+              }
+            ],
+            "output": [],
+            "toolCount": 0
+          }
+        },
+        {
+          "data": "{\"role\":\"assistant\",\"event_type\":\"stop\",\"content_items\":[],\"usage_metadata\":{\"prompt_tokens\":412,\"thoughts_tokens\":31,\"response_tokens\":27},\"finish_reason\":\"stop\"}"
+        }
+      ],
+      "expected": {
+        "error": {
+          "status": 502,
+          "message": "MMSP: MMSP stop usage_metadata is missing cached_tokens",
+          "code": "mmsp_conversion_error"
+        }
+      }
+    },
+    {
+      "name": "Missing usage field thoughts_tokens is invalid",
+      "hook": "convertStreamEvent",
+      "args": [
+        {
+          "state": {
+            "protocol": "chat",
+            "streaming": false,
+            "model": "test-model",
+            "id": "chatcmpl-fixture",
+            "created": 1796947200,
+            "started": true,
+            "finished": false,
+            "sequence": 0,
+            "active": null,
+            "items": [
+              {
+                "type": "text.done",
+                "text": "Hello"
+              }
+            ],
+            "output": [],
+            "toolCount": 0
+          }
+        },
+        {
+          "data": "{\"role\":\"assistant\",\"event_type\":\"stop\",\"content_items\":[],\"usage_metadata\":{\"prompt_tokens\":412,\"cached_tokens\":120,\"response_tokens\":27},\"finish_reason\":\"stop\"}"
+        }
+      ],
+      "expected": {
+        "error": {
+          "status": 502,
+          "message": "MMSP: MMSP stop usage_metadata is missing thoughts_tokens",
+          "code": "mmsp_conversion_error"
+        }
+      }
+    },
+    {
+      "name": "Missing usage field response_tokens is invalid",
+      "hook": "convertStreamEvent",
+      "args": [
+        {
+          "state": {
+            "protocol": "chat",
+            "streaming": false,
+            "model": "test-model",
+            "id": "chatcmpl-fixture",
+            "created": 1796947200,
+            "started": true,
+            "finished": false,
+            "sequence": 0,
+            "active": null,
+            "items": [
+              {
+                "type": "text.done",
+                "text": "Hello"
+              }
+            ],
+            "output": [],
+            "toolCount": 0
+          }
+        },
+        {
+          "data": "{\"role\":\"assistant\",\"event_type\":\"stop\",\"content_items\":[],\"usage_metadata\":{\"prompt_tokens\":412,\"cached_tokens\":120,\"thoughts_tokens\":31},\"finish_reason\":\"stop\"}"
+        }
+      ],
+      "expected": {
+        "error": {
+          "status": 502,
+          "message": "MMSP: MMSP stop usage_metadata is missing response_tokens",
+          "code": "mmsp_conversion_error"
+        }
+      }
+    },
+    {
+      "name": "Unknown finish reason is rejected",
+      "hook": "convertStreamEvent",
+      "args": [
+        {
+          "state": {
+            "protocol": "chat",
+            "streaming": false,
+            "model": "test-model",
+            "id": "chatcmpl-fixture",
+            "created": 1796947200,
+            "started": true,
+            "finished": false,
+            "sequence": 0,
+            "active": null,
+            "items": [
+              {
+                "type": "text.done",
+                "text": "Hello"
+              }
+            ],
+            "output": [],
+            "toolCount": 0
+          }
+        },
+        {
+          "data": "{\"role\":\"assistant\",\"event_type\":\"stop\",\"content_items\":[],\"usage_metadata\":{\"prompt_tokens\":412,\"cached_tokens\":120,\"thoughts_tokens\":31,\"response_tokens\":27},\"finish_reason\":\"future-reason\"}"
+        }
+      ],
+      "expected": {
+        "error": {
+          "status": 502,
+          "message": "MMSP: MMSP stop event is missing a valid finish_reason",
+          "code": "mmsp_conversion_error"
+        }
+      }
+    },
+    {
+      "name": "Unknown event type is rejected",
+      "hook": "convertStreamEvent",
+      "args": [
+        {
+          "state": {
+            "protocol": "chat",
+            "streaming": false,
+            "model": "test-model",
+            "id": "chatcmpl-fixture",
+            "created": 1796947200,
+            "started": true,
+            "finished": false,
+            "sequence": 0,
+            "active": null,
+            "items": [
+              {
+                "type": "text.done",
+                "text": "Hello"
+              }
+            ],
+            "output": [],
+            "toolCount": 0
+          }
+        },
+        {
+          "data": "{\"event_type\":\"future-event\"}"
+        }
+      ],
+      "expected": {
+        "error": {
+          "status": 502,
+          "message": "Unrecognized MMSP event",
+          "code": "mmsp_invalid_stream"
+        }
+      }
+    },
+    {
+      "name": "MMSP in-stream failure keeps rate limit status",
+      "hook": "convertStreamEvent",
+      "args": [
+        {
+          "state": {
+            "protocol": "chat",
+            "streaming": false,
+            "model": "test-model",
+            "id": "chatcmpl-fixture",
+            "created": 1796947200,
+            "started": true,
+            "finished": false,
+            "sequence": 0,
+            "active": null,
+            "items": [
+              {
+                "type": "text.done",
+                "text": "Hello"
+              }
+            ],
+            "output": [],
+            "toolCount": 0
+          }
+        },
+        {
+          "data": "{\"error\":{\"type\":\"RateLimitError\",\"message\":\"Slow down\"}}"
+        }
+      ],
+      "expected": {
+        "error": {
+          "status": 429,
+          "message": "Slow down",
+          "type": "RateLimitError",
+          "code": "mmsp_upstream_error"
+        }
+      }
+    },
+    {
+      "name": "Streaming stop emits finish, usage and DONE exactly once",
+      "hook": "convertStreamEvent",
+      "args": [
+        {
+          "state": {
+            "protocol": "chat",
+            "streaming": true,
+            "model": "test-model",
+            "id": "chatcmpl-fixture",
+            "created": 1796947200,
+            "started": true,
+            "finished": false,
+            "sequence": 0,
+            "active": null,
+            "items": [
+              {
+                "type": "text.done",
+                "text": "Hello"
+              }
+            ],
+            "output": [],
+            "toolCount": 0
+          }
+        },
+        {
+          "data": "{\"role\":\"assistant\",\"event_type\":\"stop\",\"content_items\":[],\"usage_metadata\":{\"prompt_tokens\":412,\"cached_tokens\":120,\"thoughts_tokens\":31,\"response_tokens\":27},\"finish_reason\":\"stop\"}"
+        }
+      ],
+      "expected": {
+        "events": [
+          {
+            "data": {
+              "id": "chatcmpl-fixture",
+              "object": "chat.completion.chunk",
+              "created": 1796947200,
+              "model": "test-model",
+              "choices": [
+                {
+                  "index": 0,
+                  "delta": {},
+                  "finish_reason": "stop"
+                }
+              ]
+            }
+          },
+          {
+            "data": {
+              "id": "chatcmpl-fixture",
+              "object": "chat.completion.chunk",
+              "created": 1796947200,
+              "model": "test-model",
+              "choices": [],
+              "usage": {
+                "prompt_tokens": 532,
+                "completion_tokens": 58,
+                "total_tokens": 590,
+                "prompt_tokens_details": {
+                  "cached_tokens": 120
+                },
+                "completion_tokens_details": {
+                  "reasoning_tokens": 31
+                }
+              }
+            }
+          },
+          {
+            "data": "[DONE]"
+          }
+        ],
+        "state": {
+          "protocol": "chat",
+          "streaming": true,
+          "model": "test-model",
+          "id": "chatcmpl-fixture",
+          "created": 1796947200,
+          "started": true,
+          "finished": true,
+          "sequence": 0,
+          "active": null,
+          "items": [
+            {
+              "type": "text.done",
+              "text": "Hello"
+            }
+          ],
+          "output": [],
+          "toolCount": 0
+        }
+      }
+    },
+    {
+      "name": "Responses completed final result",
+      "hook": "convertStreamEvent",
+      "args": [
+        {
+          "state": {
+            "protocol": "responses",
+            "streaming": false,
+            "model": "test-model",
+            "id": "resp_fixture",
+            "created": 1796947200,
+            "started": true,
+            "finished": false,
+            "sequence": 0,
+            "active": null,
+            "items": [
+              {
+                "type": "text.done",
+                "text": "Hello"
+              }
+            ],
+            "output": [
+              {
+                "type": "message",
+                "id": "msg_fixture",
+                "role": "assistant",
+                "status": "completed",
+                "content": [
+                  {
+                    "type": "output_text",
+                    "text": "Hello",
+                    "annotations": []
+                  }
+                ]
+              }
+            ],
+            "toolCount": 0
+          }
+        },
+        {
+          "data": "{\"role\":\"assistant\",\"event_type\":\"stop\",\"content_items\":[],\"usage_metadata\":{\"prompt_tokens\":412,\"cached_tokens\":120,\"thoughts_tokens\":31,\"response_tokens\":27},\"finish_reason\":\"stop\"}"
+        }
+      ],
+      "expected": {
+        "body": {
+          "id": "resp_fixture",
+          "object": "response",
+          "created_at": 1796947200,
+          "status": "completed",
+          "error": null,
+          "incomplete_details": null,
+          "model": "test-model",
+          "output": [
+            {
+              "type": "message",
+              "id": "msg_fixture",
+              "role": "assistant",
+              "status": "completed",
+              "content": [
+                {
+                  "type": "output_text",
+                  "text": "Hello",
+                  "annotations": []
+                }
+              ]
+            }
+          ],
+          "parallel_tool_calls": true,
+          "tool_choice": "auto",
+          "tools": [],
+          "usage": {
+            "input_tokens": 532,
+            "input_tokens_details": {
+              "cached_tokens": 120
+            },
+            "output_tokens": 58,
+            "output_tokens_details": {
+              "reasoning_tokens": 31
+            },
+            "total_tokens": 590
+          },
+          "store": false
+        },
+        "state": {
+          "protocol": "responses",
+          "streaming": false,
+          "model": "test-model",
+          "id": "resp_fixture",
+          "created": 1796947200,
+          "started": true,
+          "finished": true,
+          "sequence": 0,
+          "active": null,
+          "items": [
+            {
+              "type": "text.done",
+              "text": "Hello"
+            }
+          ],
+          "output": [
+            {
+              "type": "message",
+              "id": "msg_fixture",
+              "role": "assistant",
+              "status": "completed",
+              "content": [
+                {
+                  "type": "output_text",
+                  "text": "Hello",
+                  "annotations": []
+                }
+              ]
+            }
+          ],
+          "toolCount": 0
+        }
+      }
+    },
+    {
+      "name": "Responses incomplete final result",
+      "hook": "convertStreamEvent",
+      "args": [
+        {
+          "state": {
+            "protocol": "responses",
+            "streaming": false,
+            "model": "test-model",
+            "id": "resp_fixture",
+            "created": 1796947200,
+            "started": true,
+            "finished": false,
+            "sequence": 0,
+            "active": null,
+            "items": [
+              {
+                "type": "text.done",
+                "text": "Hello"
+              }
+            ],
+            "output": [
+              {
+                "type": "message",
+                "id": "msg_fixture",
+                "role": "assistant",
+                "status": "completed",
+                "content": [
+                  {
+                    "type": "output_text",
+                    "text": "Hello",
+                    "annotations": []
+                  }
+                ]
+              }
+            ],
+            "toolCount": 0
+          }
+        },
+        {
+          "data": "{\"role\":\"assistant\",\"event_type\":\"stop\",\"content_items\":[],\"usage_metadata\":{\"prompt_tokens\":412,\"cached_tokens\":120,\"thoughts_tokens\":31,\"response_tokens\":27},\"finish_reason\":\"length\"}"
+        }
+      ],
+      "expected": {
+        "body": {
+          "id": "resp_fixture",
+          "object": "response",
+          "created_at": 1796947200,
+          "status": "incomplete",
+          "error": null,
+          "incomplete_details": {
+            "reason": "max_output_tokens"
+          },
+          "model": "test-model",
+          "output": [
+            {
+              "type": "message",
+              "id": "msg_fixture",
+              "role": "assistant",
+              "status": "completed",
+              "content": [
+                {
+                  "type": "output_text",
+                  "text": "Hello",
+                  "annotations": []
+                }
+              ]
+            }
+          ],
+          "parallel_tool_calls": true,
+          "tool_choice": "auto",
+          "tools": [],
+          "usage": {
+            "input_tokens": 532,
+            "input_tokens_details": {
+              "cached_tokens": 120
+            },
+            "output_tokens": 58,
+            "output_tokens_details": {
+              "reasoning_tokens": 31
+            },
+            "total_tokens": 590
+          },
+          "store": false
+        },
+        "state": {
+          "protocol": "responses",
+          "streaming": false,
+          "model": "test-model",
+          "id": "resp_fixture",
+          "created": 1796947200,
+          "started": true,
+          "finished": true,
+          "sequence": 0,
+          "active": null,
+          "items": [
+            {
+              "type": "text.done",
+              "text": "Hello"
+            }
+          ],
+          "output": [
+            {
+              "type": "message",
+              "id": "msg_fixture",
+              "role": "assistant",
+              "status": "completed",
+              "content": [
+                {
+                  "type": "output_text",
+                  "text": "Hello",
+                  "annotations": []
+                }
+              ]
+            }
+          ],
+          "toolCount": 0
+        }
+      }
+    },
+    {
+      "name": "Malformed model list fails discovery",
+      "hook": "convertResponse",
+      "args": [
+        {
+          "path": "/v1/models"
+        },
+        {
+          "status": 200,
+          "body": "{}"
+        }
+      ],
+      "expected": {
+        "error": {
+          "status": 502,
+          "message": "MMSP returned an invalid model list",
+          "code": "mmsp_invalid_models"
+        }
+      }
+    },
+    {
+      "name": "Signed Chat history and large integer argument bytes replay unchanged",
+      "hook": "convertRequest",
+      "args": [
+        {
+          "path": "/v1/chat/completions",
+          "config": {}
+        },
+        {
+          "model": "test-model",
+          "stream": false,
+          "body": {
+            "messages": [
+              {
+                "role": "user",
+                "content": "Check"
+              },
+              {
+                "role": "assistant",
+                "content": "Checking",
+                "annotations": [
+                  {
+                    "type": "mmsp_fidelity",
+                    "data": "mmsp_v1.W3siZmlkZWxpdHkiOnsic2lnbmF0dXJlIjoib3BhcXVlLeetvuWQjSJ9LCJ0aGlua2luZyI6IkNvbnNpZGVyIiwidHlwZSI6InRoaW5raW5nLmRvbmUifSx7InRleHQiOiJDaGVja2luZyIsInR5cGUiOiJ0ZXh0LmRvbmUifSx7ImFyZ3VtZW50cyI6IntcImlkXCI6OTAwNzE5OTI1NDc0MDk5MzEyMzQ1fSIsImZpZGVsaXR5Ijp7InNpZ25hdHVyZSI6InRvb2wtc2lnIn0sIm5hbWUiOiJsb29rdXAiLCJ0b29sX2NhbGxfaWQiOiJjYWxsX29yaWdpbmFsIiwidHlwZSI6InRvb2xfY2FsbC5kb25lIn1d"
+                  }
+                ],
+                "tool_calls": [
+                  {
+                    "id": "call_original",
+                    "type": "function",
+                    "function": {
+                      "name": "lookup",
+                      "arguments": "{\"id\":900719925474099312345}"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "tool_call_id": "call_original",
+                "content": "OK"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "body": {
+          "model": "test-model",
+          "messages": [
+            {
+              "role": "user",
+              "content_items": [
+                {
+                  "type": "text.done",
+                  "text": "Check"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content_items": [
+                {
+                  "fidelity": {
+                    "signature": "opaque-签名"
+                  },
+                  "thinking": "Consider",
+                  "type": "thinking.done"
+                },
+                {
+                  "text": "Checking",
+                  "type": "text.done"
+                },
+                {
+                  "arguments": "{\"id\":900719925474099312345}",
+                  "fidelity": {
+                    "signature": "tool-sig"
+                  },
+                  "name": "lookup",
+                  "tool_call_id": "call_original",
+                  "type": "tool_call.done"
+                }
+              ]
+            },
+            {
+              "role": "user",
+              "content_items": [
+                {
+                  "type": "tool_result.done",
+                  "tool_call_id": "call_original",
+                  "text": "OK"
+                }
+              ]
+            }
+          ],
+          "config": {}
+        },
+        "stream": true,
+        "state": {
+          "protocol": "chat",
+          "streaming": false,
+          "model": "test-model",
+          "id": "",
+          "created": 0,
+          "started": false,
+          "finished": false,
+          "sequence": 0,
+          "active": null,
+          "items": [],
+          "output": [],
+          "toolCount": 0
+        }
+      }
+    },
+    {
+      "name": "Responses signed history uses the MMSP capsule instead of duplicate visible items",
+      "hook": "convertRequest",
+      "args": [
+        {
+          "path": "/v1/responses",
+          "config": {}
+        },
+        {
+          "model": "test-model",
+          "stream": false,
+          "body": {
+            "input": [
+              {
+                "role": "user",
+                "content": "Check"
+              },
+              {
+                "type": "message",
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "output_text",
+                    "text": "Checking"
+                  }
+                ]
+              },
+              {
+                "type": "function_call",
+                "call_id": "call_original",
+                "name": "lookup",
+                "arguments": "{\"id\":900719925474099312345}"
+              },
+              {
+                "type": "reasoning",
+                "summary": [],
+                "encrypted_content": "mmsp_v1.W3siZmlkZWxpdHkiOnsic2lnbmF0dXJlIjoib3BhcXVlLeetvuWQjSJ9LCJ0aGlua2luZyI6IkNvbnNpZGVyIiwidHlwZSI6InRoaW5raW5nLmRvbmUifSx7InRleHQiOiJDaGVja2luZyIsInR5cGUiOiJ0ZXh0LmRvbmUifSx7ImFyZ3VtZW50cyI6IntcImlkXCI6OTAwNzE5OTI1NDc0MDk5MzEyMzQ1fSIsImZpZGVsaXR5Ijp7InNpZ25hdHVyZSI6InRvb2wtc2lnIn0sIm5hbWUiOiJsb29rdXAiLCJ0b29sX2NhbGxfaWQiOiJjYWxsX29yaWdpbmFsIiwidHlwZSI6InRvb2xfY2FsbC5kb25lIn1d"
+              },
+              {
+                "type": "function_call_output",
+                "call_id": "call_original",
+                "output": "OK"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "body": {
+          "model": "test-model",
+          "messages": [
+            {
+              "role": "user",
+              "content_items": [
+                {
+                  "type": "text.done",
+                  "text": "Check"
+                }
+              ]
+            },
+            {
+              "role": "assistant",
+              "content_items": [
+                {
+                  "fidelity": {
+                    "signature": "opaque-签名"
+                  },
+                  "thinking": "Consider",
+                  "type": "thinking.done"
+                },
+                {
+                  "text": "Checking",
+                  "type": "text.done"
+                },
+                {
+                  "arguments": "{\"id\":900719925474099312345}",
+                  "fidelity": {
+                    "signature": "tool-sig"
+                  },
+                  "name": "lookup",
+                  "tool_call_id": "call_original",
+                  "type": "tool_call.done"
+                }
+              ]
+            },
+            {
+              "role": "user",
+              "content_items": [
+                {
+                  "type": "tool_result.done",
+                  "tool_call_id": "call_original",
+                  "text": "OK"
+                }
+              ]
+            }
+          ],
+          "config": {}
+        },
+        "stream": true,
+        "state": {
+          "protocol": "responses",
+          "streaming": false,
+          "model": "test-model",
+          "id": "",
+          "created": 0,
+          "started": false,
+          "finished": false,
+          "sequence": 0,
+          "active": null,
+          "items": [],
+          "output": [],
+          "toolCount": 0
+        }
+      }
+    },
+    {
+      "name": "Host base64url capsules preserve signed UTF-8 assistant items",
+      "hook": "convertStreamEvent",
+      "args": [
+        {
+          "state": {
+            "protocol": "chat",
+            "streaming": false,
+            "model": "test-model",
+            "id": "chatcmpl-signed",
+            "created": 1796947200,
+            "started": true,
+            "finished": false,
+            "sequence": 0,
+            "active": null,
+            "items": [
+              {
+                "fidelity": {
+                  "signature": "opaque-签名"
+                },
+                "thinking": "Consider",
+                "type": "thinking.done"
+              },
+              {
+                "text": "Checking",
+                "type": "text.done"
+              },
+              {
+                "arguments": "{\"id\":900719925474099312345}",
+                "fidelity": {
+                  "signature": "tool-sig"
+                },
+                "name": "lookup",
+                "tool_call_id": "call_original",
+                "type": "tool_call.done"
+              }
+            ],
+            "output": [],
+            "toolCount": 1
+          }
+        },
+        {
+          "data": "{\"event_type\":\"stop\",\"content_items\":[],\"usage_metadata\":{\"prompt_tokens\":0,\"cached_tokens\":0,\"thoughts_tokens\":0,\"response_tokens\":0},\"finish_reason\":\"tool_call\"}"
+        }
+      ],
+      "expected": {
+        "body": {
+          "id": "chatcmpl-signed",
+          "object": "chat.completion",
+          "created": 1796947200,
+          "model": "test-model",
+          "choices": [
+            {
+              "index": 0,
+              "message": {
+                "role": "assistant",
+                "content": "Checking",
+                "reasoning_content": "Consider",
+                "tool_calls": [
+                  {
+                    "id": "call_original",
+                    "type": "function",
+                    "function": {
+                      "name": "lookup",
+                      "arguments": "{\"id\":900719925474099312345}"
+                    }
+                  }
+                ],
+                "annotations": [
+                  {
+                    "type": "mmsp_fidelity",
+                    "data": "mmsp_v1.W3siZmlkZWxpdHkiOnsic2lnbmF0dXJlIjoib3BhcXVlLeetvuWQjSJ9LCJ0aGlua2luZyI6IkNvbnNpZGVyIiwidHlwZSI6InRoaW5raW5nLmRvbmUifSx7InRleHQiOiJDaGVja2luZyIsInR5cGUiOiJ0ZXh0LmRvbmUifSx7ImFyZ3VtZW50cyI6IntcImlkXCI6OTAwNzE5OTI1NDc0MDk5MzEyMzQ1fSIsImZpZGVsaXR5Ijp7InNpZ25hdHVyZSI6InRvb2wtc2lnIn0sIm5hbWUiOiJsb29rdXAiLCJ0b29sX2NhbGxfaWQiOiJjYWxsX29yaWdpbmFsIiwidHlwZSI6InRvb2xfY2FsbC5kb25lIn1d"
+                  }
+                ]
+              },
+              "finish_reason": "tool_calls"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 0
+            }
+          }
+        },
+        "state": {
+          "protocol": "chat",
+          "streaming": false,
+          "model": "test-model",
+          "id": "chatcmpl-signed",
+          "created": 1796947200,
+          "started": true,
+          "finished": true,
+          "sequence": 0,
+          "active": null,
+          "items": [
+            {
+              "fidelity": {
+                "signature": "opaque-签名"
+              },
+              "thinking": "Consider",
+              "type": "thinking.done"
+            },
+            {
+              "text": "Checking",
+              "type": "text.done"
+            },
+            {
+              "arguments": "{\"id\":900719925474099312345}",
+              "fidelity": {
+                "signature": "tool-sig"
+              },
+              "name": "lookup",
+              "tool_call_id": "call_original",
+              "type": "tool_call.done"
+            }
+          ],
+          "output": [],
+          "toolCount": 1
+        }
+      }
+    }
+  ]
+}

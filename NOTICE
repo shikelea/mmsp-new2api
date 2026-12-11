@@ -1,0 +1,17 @@
+MMSP for New API
+Copyright (c) 2026 shikelea
+
+The root community plugin and repository are distributed under the GNU Affero
+General Public License, version 3, as selected in the repository's initial
+LICENSE commit. See LICENSE.
+
+This implementation builds on the earlier standalone MMSP integration:
+Copyright (c) 2026 Local integration
+Originally distributed under the MIT License. That notice and permission are
+preserved in compat/LICENSE. The unchanged optional compatibility sources in
+compat/mmsp-1.1.1.js and compat/penguin-mmsp-1.0.1.js retain their MIT license.
+
+New API and MMSP are separate upstream projects. No upstream implementation
+source or release binary is bundled in this repository. Development-time npm
+dependencies retain their respective licenses; they are not imported by the
+single-file gateway plugin.
